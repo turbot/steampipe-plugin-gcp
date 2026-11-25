@@ -151,7 +151,9 @@ func buildComputeSecurityPolicyFilterParam(equalQuals plugin.KeyColumnQualMap) s
 		}
 
 		for _, qual := range filterQual.Quals {
-			if qual.Value != nil {
+			// The SDK only fans out a single IN list; with several, lists reach
+			// the plugin as is. Skip them and let Postgres filter the rows.
+			if qual.Value != nil && qual.Value.GetListValue() == nil {
 				value := qual.Value
 				switch filterQualItem.Type {
 				case "string":
@@ -200,15 +202,10 @@ func gcpComputeSecurityPolicyLocation(_ context.Context, d *transform.TransformD
 	policy := d.HydrateItem.(*compute.SecurityPolicy)
 	param := d.Param.(string)
 	regionName := getLastPathElement(policy.Region)
-	project := ""
-	if parts := strings.Split(policy.SelfLink, "/"); len(parts) > 6 {
-		project = parts[6]
-	}
 
 	locationData := map[string]string{
 		"Type":     "REGIONAL",
 		"Location": regionName,
-		"Project":  project,
 	}
 
 	if regionName == "" {
