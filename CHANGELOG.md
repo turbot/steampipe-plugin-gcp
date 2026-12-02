@@ -1,3 +1,17 @@
+## v1.15.0 [2026-12-02]
+
+_Breaking changes_
+
+- Replaced the `gcp_cloudresourcemanager_projects_get_access_approval_settings` rate limiter with `gcp_accessapproval`, as the `access_approval_settings` column in `gcp_project` and `gcp_organization_project` tables calls the Access Approval API, not the Resource Manager API. Its hydrate is now tagged `service = 'accessapproval'`. If you override the old limiter in your `plugin "gcp"` block, rename it to `gcp_accessapproval` and update its `where` clause. ([#843](https://github.com/turbot/steampipe-plugin-gcp/pull/843)) (Thanks [@pdecat](https://github.com/pdecat) for the contribution!)
+
+_Enhancements_
+
+- Added support for regional instance templates to the `gcp_compute_instance_template` table, with new `location_type` and `region` columns. ([#848](https://github.com/turbot/steampipe-plugin-gcp/pull/848)) (Thanks [@ZeikoFr](https://github.com/ZeikoFr) for the contribution!)
+- Added support for regional security policies to the `gcp_compute_security_policy` table, with new `location_type` and `region` columns. ([#847](https://github.com/turbot/steampipe-plugin-gcp/pull/847)) (Thanks [@ZeikoFr](https://github.com/ZeikoFr) for the contribution!)
+- Added a default `gcp_billing` rate limiter for the `billing_information` column in `gcp_project` and `gcp_organization_project` tables. Previously, these tables could fail with a quota error in organizations with many projects, as the Cloud Billing API allows 300 calls a minute. Queries selecting this column are now paced under that quota, so they can take longer in large organizations, e.g., about a minute for 250 projects. If you have a higher Cloud Billing API quota, you can replace the limiter with a `limiter "gcp_billing"` block in the `plugin "gcp"` block, which must also set `scope` and `where`. ([#843](https://github.com/turbot/steampipe-plugin-gcp/pull/843)) (Thanks [@pdecat](https://github.com/pdecat) for the contribution!)
+- Lowered the default `gcp_cloudresourcemanager_projects_get_ancestry` rate limiter from 10 to 9 calls a second, with a burst of 50 instead of 60, to stay under the Resource Manager quota of 600 reads a minute. ([#843](https://github.com/turbot/steampipe-plugin-gcp/pull/843)) (Thanks [@pdecat](https://github.com/pdecat) for the contribution!)
+- Added retries for `429` and `5xx` errors across all tables. The `access_approval_settings`, `ancestors` and `billing_information` columns in `gcp_project` and `gcp_organization_project` tables retry with a longer backoff, for up to a minute. ([#843](https://github.com/turbot/steampipe-plugin-gcp/pull/843)) (Thanks [@pdecat](https://github.com/pdecat) for the contribution!)
+
 ## v1.14.1 [2026-11-13]
 
 _Dependencies_
