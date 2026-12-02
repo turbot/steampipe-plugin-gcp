@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/turbot/go-kit/types"
 	"github.com/turbot/steampipe-plugin-sdk/v6/grpc/proto"
@@ -268,28 +269,41 @@ func listComputeNetworkEndpointGroups(ctx context.Context, d *plugin.QueryData, 
 		plugin.Logger(ctx).Error("gcp_compute_network_endpoint_group.listComputeNetworkEndpointGroups", "region_list_error", err)
 		return nil, err
 	}
+	// List each region concurrently; there are around 40 regions, so doing this in sequence is slow.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	errorCh := make(chan error, len(regions))
 	for _, item := range regions {
 		region, _ := item[matrixKeyLocation].(string)
 		if region == "" {
 			continue
 		}
-		regionResp := service.RegionNetworkEndpointGroups.List(project, region).Filter(filterString).MaxResults(*pageSize)
-		if err := regionResp.Pages(ctx, func(page *compute.NetworkEndpointGroupList) error {
-			// apply rate limiting
-			d.WaitForListRateLimit(ctx)
+		wg.Add(1)
+		go func(region string) {
+			defer wg.Done()
+			regionResp := service.RegionNetworkEndpointGroups.List(project, region).Filter(filterString).MaxResults(*pageSize)
+			if err := regionResp.Pages(ctx, func(page *compute.NetworkEndpointGroupList) error {
+				// apply rate limiting
+				d.WaitForListRateLimit(ctx)
 
-			stream(page.Items)
-			if done {
-				page.NextPageToken = ""
+				mu.Lock()
+				defer mu.Unlock()
+				stream(page.Items)
+				if done {
+					page.NextPageToken = ""
+				}
+				return nil
+			}); err != nil {
+				plugin.Logger(ctx).Error("gcp_compute_network_endpoint_group.listComputeNetworkEndpointGroups", "region_list_error", err, "region", region)
+				errorCh <- err
 			}
-			return nil
-		}); err != nil {
-			plugin.Logger(ctx).Error("gcp_compute_network_endpoint_group.listComputeNetworkEndpointGroups", "region_list_error", err, "region", region)
-			return nil, err
-		}
-		if done {
-			return nil, nil
-		}
+		}(region)
+	}
+	wg.Wait()
+	close(errorCh)
+	// Return the first error, if any
+	if err := <-errorCh; err != nil {
+		return nil, err
 	}
 
 	return nil, nil
