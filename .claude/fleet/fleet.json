@@ -23,8 +23,17 @@
     ]
   },
   "chores": {
-    "security-audit": { "off": true },
-    "secret-scan": { "off": true },
-    "dependabot-cant-fix": { "off": true }
+    "security-audit": {
+      "when": "wed week 3",
+      "areas": [
+        "credential file and inline JSON loading (gcp/utils.go)",
+        "impersonation and access token sources (gcp/token_source.go)",
+        "gcloud CLI call for the default project (gcp/utils.go)",
+        "connection config parsing and sample connection file (gcp/connection_config.go, config/gcp.spc)",
+        "GCP API client and endpoint setup (gcp/service.go)",
+        "release and publish workflows (.github/workflows)"
+      ]
+    },
+    "secret-scan": { "off": true }
   }
 }
