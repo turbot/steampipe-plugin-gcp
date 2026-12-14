@@ -12,6 +12,8 @@ on:
     tags:
       - "v*"
 
+cache-mode: none
+
 permissions:
   contents: read
   packages: write

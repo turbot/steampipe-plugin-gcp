@@ -18,6 +18,8 @@ on:
         description: The version being released (X.Y.Z)
         required: true
 
+cache-mode: none
+
 permissions:
   contents: read
 
