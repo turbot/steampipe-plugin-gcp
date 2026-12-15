@@ -1,3 +1,7 @@
+## [1.15.1] - 2026-12-15
+
+This release changes only internal code, with nothing a user sees.
+
 ## v1.15.0 [2026-12-02]
 
 _Breaking changes_

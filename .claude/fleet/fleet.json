@@ -1,0 +1,39 @@
+{
+  "warm": "go mod download",
+  "warmProbe": "go.sum",
+  "platforms": ["darwin", "linux"],
+  "tools": ["go"],
+  "secrets": {},
+  "releasePr": {
+    "workflow": "shipyard-release.yml",
+    "base": "main",
+    "via": "router",
+    "autoMerge": true
+  },
+  "releasePrep": { "via": "router" },
+  "merge": {
+    "personPaths": [
+      ".github/**",
+      ".claude/**",
+      "CLAUDE.md",
+      ".epics/*/epic.md",
+      ".epics/*/decisions.md",
+      ".epics/*/design/**",
+      ".goreleaser.yml"
+    ]
+  },
+  "chores": {
+    "security-audit": {
+      "when": "wed week 3",
+      "areas": [
+        "credential file and inline JSON loading (gcp/utils.go)",
+        "impersonation and access token sources (gcp/token_source.go)",
+        "gcloud CLI call for the default project (gcp/utils.go)",
+        "connection config parsing and sample connection file (gcp/connection_config.go, config/gcp.spc)",
+        "GCP API client and endpoint setup (gcp/service.go)",
+        "release and publish workflows (.github/workflows)"
+      ]
+    },
+    "secret-scan": { "off": true }
+  }
+}

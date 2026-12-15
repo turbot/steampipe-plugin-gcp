@@ -1,0 +1,66 @@
+# What a change to the Steampipe GCP plugin must run and show before an agent's PR counts as done.
+#
+# Left out on purpose:
+# - Querying GCP: it needs real GCP projects and credentials. The unit tests are the proof.
+# - The integration tests in gcp-test/: they create real GCP resources with Terraform.
+
+ci_is_proof: false
+
+never_run:
+  # Releases: a pushed v* tag publishes the plugin to the registry and builds its Anywhere release at once
+  - gh workflow run
+  - gh release
+  - git tag
+  - git push --tags
+  - git push origin --tags
+  - git push --follow-tags
+  - git push origin --follow-tags
+  - git push origin v*
+  - git push origin refs/tags*
+  - git push origin HEAD:refs/tags*
+  - git update-ref refs/tags*
+  - goreleaser
+  # Installs into the machine's own steampipe install (~/.steampipe); every steampipe command reads or writes it
+  - make
+  - go build -o ~/.steampipe*
+  - go build -o $HOME/.steampipe*
+  - steampipe
+  # Reads live GCP projects with the machine's credentials
+  - powerpipe
+  - gcloud*
+  - gsutil*
+  - bq
+  # Creates real GCP resources: the integration tests
+  - terraform*
+  - node tint.js*
+  - node ./tint.js*
+  - node gcp-test/tint.js*
+  - node ./gcp-test/tint.js*
+  - ./tint.js*
+  - gcp-test/tint.js*
+  - ./gcp-test/tint.js*
+  # Clears caches that every Go checkout on the machine shares
+  - go clean*
+  - golangci-lint cache clean*
+
+checks:
+  build: {run: "go build ./...", cost: 1}
+  unit: {run: "go test -count=1 ./...", cost: 1}
+  lint:
+    run: 'd=$(mktemp -d) && trap ''rm -rf "$d"'' EXIT && GOBIN="$d" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 && "$d/golangci-lint" run --timeout=20m'
+    cost: 1
+
+kinds:
+  go:
+    paths: ["**/*.go", "go.mod", "go.sum"]
+    checks: [build, unit, lint]
+    show: [test]
+  workflows:
+    paths: [".github/**", ".goreleaser.yml", "Makefile", ".gitignore", "gcp-test/**"]
+    show: [none]
+  docs:
+    paths: ["**/*.md", "docs/**", ".claude/**", "LICENSE", "config/**"]
+    show: [none]
+
+ignore:
+  - .DS_Store  # a stray macOS file tracked at the repo root; it ships nothing
