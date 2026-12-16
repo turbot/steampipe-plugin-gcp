@@ -23,7 +23,7 @@ and takes no input from the network except Google's API responses.
 
 | Actor | Trust |
 |---|---|
-| The connection config's author (the person who edits `~/.steampipe/config/gcp.spc`, or the service that writes it) | Trusted. They choose the credentials, the project, the impersonation target and the error-ignore patterns. The plugin does not defend against them, only against mistakes in what they supply. |
+| The connection config's author (the person who edits `~/.steampipe/config/gcp.spc`, or the service that writes it) | Trusted. They choose the credentials, the project, the impersonation target and the error-ignore patterns. The plugin checks a credentials JSON they supply before use (boundary 1), so a mistake or a pasted config cannot send tokens to a host outside Google. |
 | The query author (anyone who can run SQL against the connection) | Partly trusted. They choose which tables and which quals run, and so which GCP calls are made, but they do not set credentials or config. They can see every row the connection's credentials can read. |
 | Google APIs | Trusted for authenticity (TLS to Google's endpoints through the official client libraries), untrusted for content: response text and error messages are data. |
 | The local machine's environment (`PATH`, `GCP_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud config) | Trusted as the user's own. It is read, never written. |
@@ -38,16 +38,25 @@ and takes no input from the network except Google's API responses.
 
 - `credentials` goes through `pathOrContents`. A value that is an existing file (after `~`
   expansion) is read; a value that starts with `/` or `\` but is no file is an error; anything
-  else is taken as inline JSON. The contents are passed to `option.WithCredentialsJSON` and are
-  not logged by the plugin.
+  else is taken as inline JSON. The contents are not logged by the plugin.
+- The JSON is then checked by `validateCredentialsJSON` (`gcp/credentials_validation.go`) and
+  passed to `option.WithAuthCredentialsJSON` with the type the check returned. Only
+  `service_account`, `authorized_user`, `impersonated_service_account`, `external_account` and
+  `external_account_authorized_user` are accepted. Each URL the JSON names for a token request
+  (`token_uri`, `token_url`, `token_info_url`, `revoke_url`,
+  `service_account_impersonation_url`, and those of an impersonated account's
+  `source_credentials`) must be https on the Google service that field is for: `sts`,
+  `iamcredentials` or `oauth2` on `googleapis.com` (a service account key's `token_uri` may
+  also be `accounts.google.com`). Anything else is refused before the auth library sees it.
+  Its errors name the field and the offending host, scheme or type, never the whole URL or the
+  credential contents.
 - Control: the config author is trusted, so the control is that credentials are read only from
   the places the config and the standard Google environment name, and never from a query or a
-  response. A query author cannot set or read `credentials`.
-- Residual risk: the file named by `credentials` is read with the plugin's own file rights, so
-  a config author can point it at any readable file. Only the config author can do this.
-  `setSessionConfig` panics on a bad path or a failed impersonation setup instead of returning
-  an error; the Steampipe SDK recovers a panic in a hydrate call, so the query fails. The panic message names the path or the
-  Google error, not the credential contents.
+  response, and that a credentials JSON cannot point token requests outside Google. A query
+  author cannot set or read `credentials`.
+- `setSessionConfig` returns an error, not a panic, on a bad path, a failed credentials check
+  or a failed impersonation setup. Every `*Service` function, and the tag binding table,
+  returns that error, so the query fails with a message naming the setting.
 
 ### 2. Impersonation
 
@@ -140,7 +149,8 @@ Tags `v*` publish the plugin. The path is:
 ## Out of scope
 
 - A malicious or compromised config author, user machine or Steampipe process: they already
-  hold the credentials.
+  hold the credentials. The check in boundary 1 limits where a credentials JSON can send
+  tokens; it is not a defence against them.
 - Which GCP resources a credential may read. That is set in Google IAM, and the plugin's job is
   only to use the credential it is given and nothing more. Use the least privileged read-only
   role.
