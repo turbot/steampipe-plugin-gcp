@@ -1,0 +1,172 @@
+package gcp
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"google.golang.org/api/option"
+)
+
+// googleAPIsDomain is the only domain a credential config may send a token
+// exchange, a token introspection or a service account impersonation to.
+// The plugin calls only googleapis.com APIs, so a config's universe_domain
+// does not widen it: the config's author sets that field too.
+const googleAPIsDomain = "googleapis.com"
+
+// Google services a credential config's URLs may name: the Security Token
+// Service takes token_url and token_info_url, the IAM Service Account
+// Credentials API takes service_account_impersonation_url. Any other
+// googleapis.com service is refused: some of them keep what is posted to them
+// where the config's author could read it.
+const (
+	stsService             = "sts"
+	iamCredentialsService  = "iamcredentials"
+	tokenServiceHostSuffix = `(?:\.mtls)?\.googleapis\.com$`
+	hostLabel              = `[a-z0-9](?:[a-z0-9-]*[a-z0-9])?`
+)
+
+// googleServiceHost returns the host names Google serves a service under:
+// the global endpoint, a location's (`<loc>.sts`, `<loc>-sts`, `sts.<loc>`),
+// a regional endpoint (`sts.<loc>.rep`), a Private Service Connect endpoint
+// (`sts-<name>.p`), each with or without `.mtls`.
+func googleServiceHost(service string) *regexp.Regexp {
+	return regexp.MustCompile(`^(?:` +
+		service + `|` +
+		hostLabel + `\.` + service + `|` +
+		hostLabel + `-` + service + `|` +
+		service + `\.` + hostLabel + `|` +
+		service + `\.` + hostLabel + `\.rep|` +
+		service + `-` + hostLabel + `\.p` +
+		`)` + tokenServiceHostSuffix)
+}
+
+var (
+	stsHost            = googleServiceHost(stsService)
+	iamCredentialsHost = googleServiceHost(iamCredentialsService)
+)
+
+// credentialsConfig holds the fields of a credentials JSON that decide its
+// type and where the auth library sends tokens.
+type credentialsConfig struct {
+	Type                           string          `json:"type"`
+	UniverseDomain                 string          `json:"universe_domain"`
+	TokenURL                       string          `json:"token_url"`
+	TokenInfoURL                   string          `json:"token_info_url"`
+	ServiceAccountImpersonationURL string          `json:"service_account_impersonation_url"`
+	SourceCredentials              json.RawMessage `json:"source_credentials"`
+}
+
+// validateCredentialsJSON checks the credentials JSON from a connection config
+// before it reaches the auth library, and returns its credential type.
+//
+// Only service_account, authorized_user, impersonated_service_account and
+// external_account are accepted. An external_account or
+// impersonated_service_account config names the URLs the auth library sends
+// tokens to, so each must be an https URL on the Google service that field is
+// for. An external_account config also names a local file or URL the library
+// reads its subject token from and sends to its token_url; without this check
+// a config's author could make the plugin's host read its own files or
+// internal addresses and send what it reads outside Google. Google asks for
+// a credential config from an external source to be checked before use:
+// https://cloud.google.com/docs/authentication/external/externally-sourced-credentials
+func validateCredentialsJSON(data []byte) (option.CredentialsType, error) {
+	return validateCredentialsConfig(data, "")
+}
+
+// validateCredentialsConfig validates one credentials object; path names
+// where it sits (empty at the top, "source_credentials." inside an
+// impersonated_service_account config) so an error says which field failed.
+func validateCredentialsConfig(data []byte, path string) (option.CredentialsType, error) {
+	var c credentialsConfig
+	if err := json.Unmarshal(data, &c); err != nil {
+		if path == "" {
+			return "", errors.New("not a credentials JSON: give the path to a credentials file or the file's JSON contents")
+		}
+		return "", fmt.Errorf("%s is not a credentials JSON object", strings.TrimSuffix(path, "."))
+	}
+
+	switch credType := option.CredentialsType(c.Type); credType {
+	case option.ServiceAccount, option.AuthorizedUser:
+		return credType, nil
+
+	case option.ExternalAccount:
+		tokenURL := c.TokenURL
+		if tokenURL == "" {
+			// With no token_url the auth library falls back to an STS
+			// endpoint. Check the one a universe_domain would give, so a
+			// library that derives it from that field cannot be pointed
+			// elsewhere either.
+			universe := c.UniverseDomain
+			if universe == "" {
+				universe = googleAPIsDomain
+			}
+			tokenURL = "https://sts." + universe + "/v1/token"
+		}
+		if err := checkGoogleURL(path+"token_url", tokenURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"token_info_url", c.TokenInfoURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"service_account_impersonation_url", c.ServiceAccountImpersonationURL, iamCredentialsHost); err != nil {
+			return "", err
+		}
+		return credType, nil
+
+	case option.ImpersonatedServiceAccount:
+		if err := checkGoogleURL(path+"token_url", c.TokenURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"token_info_url", c.TokenInfoURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"service_account_impersonation_url", c.ServiceAccountImpersonationURL, iamCredentialsHost); err != nil {
+			return "", err
+		}
+		// The source credentials get the token that is then exchanged, so
+		// they pass the same check.
+		if len(c.SourceCredentials) > 0 && string(c.SourceCredentials) != "null" {
+			if _, err := validateCredentialsConfig(c.SourceCredentials, path+"source_credentials."); err != nil {
+				return "", err
+			}
+		}
+		return credType, nil
+
+	case "":
+		return "", fmt.Errorf("%stype is missing: the credentials JSON must say which type of credential it is", path)
+
+	default:
+		return "", fmt.Errorf("%stype %q is not supported: use %s, %s, %s or %s", path, c.Type,
+			option.ServiceAccount, option.AuthorizedUser, option.ImpersonatedServiceAccount, option.ExternalAccount)
+	}
+}
+
+// checkGoogleURL refuses a URL that is not https on a host of the Google
+// service the field is for. An empty value is allowed: the field is optional,
+// or the auth library refuses it as missing. The error names the host only,
+// never the whole URL, which could carry a secret in its user info or query.
+func checkGoogleURL(field, raw string, service *regexp.Regexp) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s is not a valid URL: it must be an https URL on %s", field, googleAPIsDomain)
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("%s must use https, not %q", field, u.Scheme)
+	}
+	host := strings.ToLower(u.Hostname())
+	if service.MatchString(host) {
+		return nil
+	}
+	want := "sts.googleapis.com"
+	if service == iamCredentialsHost {
+		want = "iamcredentials.googleapis.com"
+	}
+	return fmt.Errorf("%s host %q is not a Google endpoint for it (such as %s)", field, host, want)
+}

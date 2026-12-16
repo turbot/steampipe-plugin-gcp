@@ -194,8 +194,13 @@ func setSessionConfig(ctx context.Context, connection *plugin.Connection) ([]opt
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
-		// The replacement, WithAuthCredentialsJSON, takes one fixed credential type and would stop accepting the others users configure today.
-		opts = append(opts, option.WithCredentialsJSON([]byte(contents))) //nolint:staticcheck // see above
+		// Check the credential type, and where it sends tokens, before the
+		// auth library uses it (see validateCredentialsJSON).
+		credType, err := validateCredentialsJSON([]byte(contents))
+		if err != nil {
+			return nil, fmt.Errorf("credentials: %w", err)
+		}
+		opts = append(opts, option.WithAuthCredentialsJSON(credType, []byte(contents)))
 	}
 	if gcpConfig.ImpersonateAccessToken != nil {
 		// Use a dynamic TokenSource that re-reads connection.GetConfig() on
