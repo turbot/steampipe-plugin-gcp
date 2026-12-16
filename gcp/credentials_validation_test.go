@@ -55,6 +55,23 @@ func googleWorkloadIdentityConfig(subjectTokenFile string) map[string]any {
 	}
 }
 
+// workforceUserLogin is the shape gcloud writes for a workforce identity
+// federation user login (gcloud auth application-default login with a
+// workforce pool), with every URL on Google's Security Token Service.
+func workforceUserLogin() map[string]any {
+	return map[string]any{
+		"type":            "external_account_authorized_user",
+		"audience":        "//iam.googleapis.com/locations/global/workforcePools/pool/providers/provider",
+		"client_id":       "client-id",
+		"client_secret":   "client-secret",
+		"refresh_token":   "refresh",
+		"token_url":       "https://sts.googleapis.com/v1/oauthtoken",
+		"token_info_url":  "https://sts.googleapis.com/v1/introspect",
+		"revoke_url":      "https://sts.googleapis.com/v1/revoke",
+		"universe_domain": "googleapis.com",
+	}
+}
+
 // recorder is an HTTP server that keeps every request body it gets.
 type recorder struct {
 	*httptest.Server
@@ -204,9 +221,10 @@ func TestSetSessionConfig_ForeignTokenURLDoesNotSendHostFile(t *testing.T) {
 	}
 }
 
-// A service account key or user credentials whose token_uri is an address the
-// config's author picks, an internal one included: without the check, the
-// first query posts a token request there and shows the reply in its error.
+// A service account key, user credentials or a workforce user login whose token
+// endpoint is an address the config's author picks, an internal one included:
+// without the check, the first query posts a token request there and shows the
+// reply in its error.
 func TestSetSessionConfig_ForeignTokenURIIsNotRequested(t *testing.T) {
 	const internalReply = "internal-service-reply-that-must-stay-on-the-host"
 	internal := newRecorder(t, func(w http.ResponseWriter) {
@@ -215,19 +233,23 @@ func TestSetSessionConfig_ForeignTokenURIIsNotRequested(t *testing.T) {
 	})
 	api := newRecorder(t, replyEmptyList)
 
-	cases := map[string]string{
-		"service account key": serviceAccountKey(t, internal.URL+"/token"),
-		"authorized user": mustJSON(t, map[string]any{
+	userLogin := workforceUserLogin()
+	userLogin["token_url"] = internal.URL + "/v1/oauthtoken"
+
+	cases := map[string]struct{ credentials, field string }{
+		"service account key": {serviceAccountKey(t, internal.URL+"/token"), "token_uri"},
+		"authorized user": {mustJSON(t, map[string]any{
 			"type":          "authorized_user",
 			"client_id":     "id.apps.googleusercontent.com",
 			"client_secret": "secret",
 			"refresh_token": "refresh",
 			"token_uri":     internal.URL + "/token",
-		}),
+		}), "token_uri"},
+		"workforce user login": {mustJSON(t, userLogin), "token_url"},
 	}
-	for name, credentials := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			opts, err := setSessionConfig(context.Background(), connectionWithCredentials(t, credentials))
+			opts, err := setSessionConfig(context.Background(), connectionWithCredentials(t, tc.credentials))
 			var queryErr error
 			if err == nil {
 				// Run a query the way a table would, so a config that got
@@ -238,15 +260,15 @@ func TestSetSessionConfig_ForeignTokenURIIsNotRequested(t *testing.T) {
 				t.Errorf("the query error shows the reply of the config's token_uri: %v", queryErr)
 			}
 			if err == nil {
-				t.Fatal("setSessionConfig accepted credentials whose token_uri is not a Google token endpoint")
+				t.Fatalf("setSessionConfig accepted credentials whose %s is not a Google token endpoint", tc.field)
 			}
-			if !strings.Contains(err.Error(), "token_uri") {
-				t.Errorf("error should name token_uri, got: %v", err)
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Errorf("error should name %s, got: %v", tc.field, err)
 			}
 		})
 	}
 	if bodies, _ := internal.received(); len(bodies) > 0 {
-		t.Fatalf("the plugin sent %d request(s) to the config's token_uri %s", len(bodies), internal.URL)
+		t.Fatalf("the plugin sent %d request(s) to the config's token endpoint %s", len(bodies), internal.URL)
 	}
 }
 
@@ -292,6 +314,53 @@ func TestSetSessionConfig_ServiceAccountKeyAuthenticatesCalls(t *testing.T) {
 	}
 }
 
+// A workforce identity federation user login, which the plugin docs point the
+// credentials argument at, still authenticates API calls: the refresh token
+// goes to Google's Security Token Service, and the API call carries the token
+// it gets back.
+func TestSetSessionConfig_WorkforceUserLoginAuthenticatesCalls(t *testing.T) {
+	tokenServer := newRecorder(t, replyToken)
+	api := newRecorder(t, replyEmptyList)
+	routeHost(t, "sts.googleapis.com", tokenServer)
+
+	login := mustJSON(t, workforceUserLogin())
+	loginFile := filepath.Join(t.TempDir(), "application_default_credentials.json")
+	if err := os.WriteFile(loginFile, []byte(login), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, credentials := range map[string]string{"inline": login, "path": loginFile} {
+		t.Run(name, func(t *testing.T) {
+			opts, err := setSessionConfig(context.Background(), connectionWithCredentials(t, credentials))
+			if err != nil {
+				t.Fatalf("setSessionConfig refused a workforce user login: %v", err)
+			}
+			if err := listBuckets(t, opts, api); err != nil {
+				t.Fatalf("API call with a workforce user login failed: %v", err)
+			}
+		})
+	}
+
+	bodies, _ := tokenServer.received()
+	if len(bodies) != 2 {
+		t.Fatalf("token endpoint got %d requests, want 2", len(bodies))
+	}
+	for _, b := range bodies {
+		if !strings.Contains(b, "refresh_token=refresh") {
+			t.Errorf("token request did not carry the login's refresh token: %q", b)
+		}
+	}
+	_, auth := api.received()
+	if len(auth) != 2 {
+		t.Fatalf("API server got %d calls, want 2", len(auth))
+	}
+	for _, a := range auth {
+		if a != "Bearer test-token" {
+			t.Errorf("API call did not carry the token from sts, Authorization = %q", a)
+		}
+	}
+}
+
 func TestSetSessionConfig_AcceptsSupportedCredentialTypes(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "oidc-token")
 	if err := os.WriteFile(tokenFile, []byte("oidc"), 0o600); err != nil {
@@ -329,8 +398,18 @@ func TestSetSessionConfig_AcceptsSupportedCredentialTypes(t *testing.T) {
 		"refresh_token": "refresh",
 	}
 
+	userLoginMinimal := workforceUserLogin()
+	delete(userLoginMinimal, "token_info_url")
+	delete(userLoginMinimal, "revoke_url")
+
+	userLoginRegional := workforceUserLogin()
+	userLoginRegional["token_url"] = "https://sts.us-east1.rep.googleapis.com/v1/oauthtoken"
+
 	cases := map[string]map[string]any{
 		"google workload identity federation":              googleWorkloadIdentityConfig(tokenFile),
+		"workforce user login":                             workforceUserLogin(),
+		"workforce user login with only a token_url":       userLoginMinimal,
+		"workforce user login on a regional sts endpoint":  userLoginRegional,
 		"workload identity with default token_url":         withoutTokenURL,
 		"workload identity in the googleapis.com universe": googleUniverse,
 		"workload identity on a regional sts endpoint":     regionalSTS,
@@ -353,6 +432,11 @@ func TestSetSessionConfig_AcceptsSupportedCredentialTypes(t *testing.T) {
 			"type":                              "impersonated_service_account",
 			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
 			"source_credentials":                authorizedUser,
+		},
+		"impersonated service account from a workforce user login": {
+			"type":                              "impersonated_service_account",
+			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
+			"source_credentials":                workforceUserLogin(),
 		},
 	}
 	for name, cfg := range cases {
@@ -380,6 +464,13 @@ func TestSetSessionConfig_RefusesUnsafeCredentials(t *testing.T) {
 	}
 	foreignSource := googleWorkloadIdentityConfig(tokenFile)
 	foreignSource["token_url"] = "https://sts.attacker.example/v1/token"
+	userLogin := func(change func(map[string]any)) string {
+		cfg := workforceUserLogin()
+		change(cfg)
+		return mustJSON(t, cfg)
+	}
+	foreignUserLogin := workforceUserLogin()
+	foreignUserLogin["token_url"] = "https://attacker.example/v1/oauthtoken"
 
 	cases := []struct {
 		name, credentials, wantInError string
@@ -422,7 +513,18 @@ func TestSetSessionConfig_RefusesUnsafeCredentials(t *testing.T) {
 			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
 			"source_credentials":                map[string]any{"type": "service_account", "token_uri": "https://attacker.example/token"},
 		}), `source_credentials.token_uri host "attacker.example"`},
-		{"unsupported type", `{"type":"external_account_authorized_user","token_url":"https://sts.googleapis.com/v1/oauthtoken"}`, `type "external_account_authorized_user" is not supported`},
+		{"workforce user login with a foreign token_url", userLogin(func(c map[string]any) { c["token_url"] = "https://attacker.example/v1/oauthtoken" }), `token_url host "attacker.example" is not a Google endpoint for it (such as sts.googleapis.com)`},
+		{"workforce user login with token_url on an internal address", userLogin(func(c map[string]any) { c["token_url"] = "https://169.254.169.254/v1/oauthtoken" }), `token_url host "169.254.169.254"`},
+		{"workforce user login with token_url over http", userLogin(func(c map[string]any) { c["token_url"] = "http://sts.googleapis.com/v1/oauthtoken" }), "token_url must use https"},
+		{"workforce user login with token_url on a googleapis.com host that is not sts", userLogin(func(c map[string]any) { c["token_url"] = "https://oauth2.googleapis.com/token" }), `token_url host "oauth2.googleapis.com"`},
+		{"workforce user login with a foreign token_info_url", userLogin(func(c map[string]any) { c["token_info_url"] = "https://attacker.example/v1/introspect" }), `token_info_url host "attacker.example"`},
+		{"workforce user login with a foreign revoke_url", userLogin(func(c map[string]any) { c["revoke_url"] = "https://attacker.example/v1/revoke" }), `revoke_url host "attacker.example"`},
+		{"impersonation whose source is a workforce user login with a foreign token_url", mustJSON(t, map[string]any{
+			"type":                              "impersonated_service_account",
+			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
+			"source_credentials":                foreignUserLogin,
+		}), `source_credentials.token_url host "attacker.example"`},
+		{"unsupported type", `{"type":"gdch_service_account","token_uri":"https://gdch.example/token"}`, `type "gdch_service_account" is not supported: use service_account, authorized_user, impersonated_service_account, external_account or external_account_authorized_user`},
 		{"missing type", `{"client_email":"sa@p.iam.gserviceaccount.com"}`, "type is missing"},
 		{"not JSON", "not-a-file-and-not-json", "not a credentials JSON"},
 		{"path that does not exist", filepath.Join(t.TempDir(), "missing.json"), "no such file or dir"},

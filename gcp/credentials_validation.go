@@ -19,7 +19,7 @@ import (
 const googleAPIsDomain = "googleapis.com"
 
 // Google services a credential config's URLs may name: the Security Token
-// Service takes token_url and token_info_url, the IAM Service Account
+// Service takes token_url, token_info_url and revoke_url, the IAM Service Account
 // Credentials API takes service_account_impersonation_url, and Google's OAuth
 // 2.0 token endpoint takes a service account key's token_uri. Any other
 // googleapis.com service is refused: some of them keep what is posted to them
@@ -56,6 +56,12 @@ var (
 	oauth2TokenHost = regexp.MustCompile(googleServiceHost(oauth2Service).String() + `|^accounts\.google\.com$`)
 )
 
+// externalAccountAuthorizedUser is the type gcloud gives the credentials file
+// of a workforce identity federation user login. google.golang.org/api/option
+// has no constant for it, but passes the type through to the auth libraries,
+// which both support it.
+const externalAccountAuthorizedUser option.CredentialsType = "external_account_authorized_user"
+
 // credentialsConfig holds the fields of a credentials JSON that decide its
 // type and where the auth library sends tokens.
 type credentialsConfig struct {
@@ -64,6 +70,7 @@ type credentialsConfig struct {
 	TokenURI                       string          `json:"token_uri"`
 	TokenURL                       string          `json:"token_url"`
 	TokenInfoURL                   string          `json:"token_info_url"`
+	RevokeURL                      string          `json:"revoke_url"`
 	ServiceAccountImpersonationURL string          `json:"service_account_impersonation_url"`
 	SourceCredentials              json.RawMessage `json:"source_credentials"`
 }
@@ -71,8 +78,10 @@ type credentialsConfig struct {
 // validateCredentialsJSON checks the credentials JSON from a connection config
 // before it reaches the auth library, and returns its credential type.
 //
-// Only service_account, authorized_user, impersonated_service_account and
-// external_account are accepted. Each of them can name the URLs the auth
+// Only service_account, authorized_user, impersonated_service_account,
+// external_account and external_account_authorized_user (a workforce identity
+// federation user login, as gcloud writes it) are accepted. Each of them can
+// name the URLs the auth
 // library sends token requests to, so each must be an https URL on the Google
 // service that field is for: otherwise the plugin's host would post to an
 // address the config's author picks, an internal one included, and show its
@@ -133,6 +142,22 @@ func validateCredentialsConfig(data []byte, path string) (option.CredentialsType
 		}
 		return credType, nil
 
+	case externalAccountAuthorizedUser:
+		// The auth library posts the user's refresh token to token_url, and
+		// both libraries refuse a config with none, so there is no default
+		// to check. token_info_url and revoke_url are Security Token Service
+		// endpoints too.
+		if err := checkGoogleURL(path+"token_url", c.TokenURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"token_info_url", c.TokenInfoURL, stsHost); err != nil {
+			return "", err
+		}
+		if err := checkGoogleURL(path+"revoke_url", c.RevokeURL, stsHost); err != nil {
+			return "", err
+		}
+		return credType, nil
+
 	case option.ImpersonatedServiceAccount:
 		if err := checkGoogleURL(path+"token_url", c.TokenURL, stsHost); err != nil {
 			return "", err
@@ -156,8 +181,9 @@ func validateCredentialsConfig(data []byte, path string) (option.CredentialsType
 		return "", fmt.Errorf("%stype is missing: the credentials JSON must say which type of credential it is", path)
 
 	default:
-		return "", fmt.Errorf("%stype %q is not supported: use %s, %s, %s or %s", path, c.Type,
-			option.ServiceAccount, option.AuthorizedUser, option.ImpersonatedServiceAccount, option.ExternalAccount)
+		return "", fmt.Errorf("%stype %q is not supported: use %s, %s, %s, %s or %s", path, c.Type,
+			option.ServiceAccount, option.AuthorizedUser, option.ImpersonatedServiceAccount, option.ExternalAccount,
+			externalAccountAuthorizedUser)
 	}
 }
 
