@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +108,59 @@ func listBuckets(t *testing.T, opts []option.ClientOption, api *recorder) error 
 	return err
 }
 
+// serviceAccountKey returns a service account key JSON with a fresh private
+// key and the given token_uri ("" leaves the field out).
+func serviceAccountKey(t *testing.T, tokenURI string) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{
+		"type":           "service_account",
+		"project_id":     "test-project",
+		"private_key_id": "test-key-id",
+		"private_key":    string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		"client_email":   "sa@test-project.iam.gserviceaccount.com",
+		"client_id":      "123",
+	}
+	if tokenURI != "" {
+		cfg["token_uri"] = tokenURI
+	}
+	return mustJSON(t, cfg)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// routeHost sends every request for host made through http.DefaultTransport,
+// which the auth libraries fetch tokens with, to the test server instead, for
+// the length of the test. A key can then name Google's token endpoint, as the
+// check requires, and still be served locally.
+func routeHost(t *testing.T, host string, to *recorder) {
+	t.Helper()
+	target, err := url.Parse(to.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == host {
+			req = req.Clone(req.Context())
+			req.URL.Scheme = target.Scheme
+			req.URL.Host = target.Host
+			req.Host = ""
+		}
+		return orig.RoundTrip(req)
+	})
+	t.Cleanup(func() { http.DefaultTransport = orig })
+}
+
 // The exploit from #872: a connection config's external_account credentials
 // name a file on the plugin's host as the subject token source and a token_url
 // the config's author runs. Without the check, the first query reads the file
@@ -150,32 +204,61 @@ func TestSetSessionConfig_ForeignTokenURLDoesNotSendHostFile(t *testing.T) {
 	}
 }
 
+// A service account key or user credentials whose token_uri is an address the
+// config's author picks, an internal one included: without the check, the
+// first query posts a token request there and shows the reply in its error.
+func TestSetSessionConfig_ForeignTokenURIIsNotRequested(t *testing.T) {
+	const internalReply = "internal-service-reply-that-must-stay-on-the-host"
+	internal := newRecorder(t, func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, internalReply)
+	})
+	api := newRecorder(t, replyEmptyList)
+
+	cases := map[string]string{
+		"service account key": serviceAccountKey(t, internal.URL+"/token"),
+		"authorized user": mustJSON(t, map[string]any{
+			"type":          "authorized_user",
+			"client_id":     "id.apps.googleusercontent.com",
+			"client_secret": "secret",
+			"refresh_token": "refresh",
+			"token_uri":     internal.URL + "/token",
+		}),
+	}
+	for name, credentials := range cases {
+		t.Run(name, func(t *testing.T) {
+			opts, err := setSessionConfig(context.Background(), connectionWithCredentials(t, credentials))
+			var queryErr error
+			if err == nil {
+				// Run a query the way a table would, so a config that got
+				// through shows what it does.
+				queryErr = listBuckets(t, opts, api)
+			}
+			if queryErr != nil && strings.Contains(queryErr.Error(), internalReply) {
+				t.Errorf("the query error shows the reply of the config's token_uri: %v", queryErr)
+			}
+			if err == nil {
+				t.Fatal("setSessionConfig accepted credentials whose token_uri is not a Google token endpoint")
+			}
+			if !strings.Contains(err.Error(), "token_uri") {
+				t.Errorf("error should name token_uri, got: %v", err)
+			}
+		})
+	}
+	if bodies, _ := internal.received(); len(bodies) > 0 {
+		t.Fatalf("the plugin sent %d request(s) to the config's token_uri %s", len(bodies), internal.URL)
+	}
+}
+
 // A service account key still authenticates API calls after the switch to
 // option.WithAuthCredentialsJSON: the key signs a token request, and the API
 // call carries the token it gets back.
 func TestSetSessionConfig_ServiceAccountKeyAuthenticatesCalls(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-
 	tokenServer := newRecorder(t, replyToken)
 	api := newRecorder(t, replyEmptyList)
+	routeHost(t, "oauth2.googleapis.com", tokenServer)
 
-	saKey := mustJSON(t, map[string]any{
-		"type":           "service_account",
-		"project_id":     "test-project",
-		"private_key_id": "test-key-id",
-		"private_key":    keyPEM,
-		"client_email":   "sa@test-project.iam.gserviceaccount.com",
-		"client_id":      "123",
-		"token_uri":      tokenServer.URL + "/token",
-	})
+	saKey := serviceAccountKey(t, "https://oauth2.googleapis.com/token")
 
 	// The credentials argument takes a path as well as inline JSON.
 	keyFile := filepath.Join(t.TempDir(), "sa.json")
@@ -195,6 +278,9 @@ func TestSetSessionConfig_ServiceAccountKeyAuthenticatesCalls(t *testing.T) {
 		})
 	}
 
+	if tokens, _ := tokenServer.received(); len(tokens) != 2 {
+		t.Fatalf("token endpoint got %d requests, want 2", len(tokens))
+	}
 	_, auth := api.received()
 	if len(auth) != 2 {
 		t.Fatalf("API server got %d calls, want 2", len(auth))
@@ -252,6 +338,17 @@ func TestSetSessionConfig_AcceptsSupportedCredentialTypes(t *testing.T) {
 		"workload identity over mtls":                      mtls,
 		"workforce identity with an upper-case host":       workforce,
 		"authorized user":                                  authorizedUser,
+		"authorized user with google's token_uri": {
+			"type":          "authorized_user",
+			"client_id":     "id.apps.googleusercontent.com",
+			"client_secret": "secret",
+			"refresh_token": "refresh",
+			"token_uri":     "https://oauth2.googleapis.com/token",
+		},
+		"service account key":                         {"type": "service_account", "token_uri": "https://oauth2.googleapis.com/token"},
+		"service account key with no token_uri":       {"type": "service_account"},
+		"service account key with an older token_uri": {"type": "service_account", "token_uri": "https://accounts.google.com/o/oauth2/token"},
+		"service account key over mtls":               {"type": "service_account", "token_uri": "https://oauth2.mtls.googleapis.com/token"},
 		"impersonated service account": {
 			"type":                              "impersonated_service_account",
 			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
@@ -314,6 +411,17 @@ func TestSetSessionConfig_RefusesUnsafeCredentials(t *testing.T) {
 			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
 			"source_credentials":                foreignSource,
 		}), `source_credentials.token_url host "sts.attacker.example"`},
+		{"service account key with a foreign token_uri", `{"type":"service_account","token_uri":"https://attacker.example/token"}`, `token_uri host "attacker.example" is not a Google endpoint for it (such as oauth2.googleapis.com)`},
+		{"service account key with token_uri on an internal address", `{"type":"service_account","token_uri":"https://169.254.169.254/token"}`, `token_uri host "169.254.169.254"`},
+		{"service account key with token_uri over http", `{"type":"service_account","token_uri":"http://oauth2.googleapis.com/token"}`, "token_uri must use https"},
+		{"service account key with token_uri on a googleapis.com host that is not oauth2", `{"type":"service_account","token_uri":"https://storage.googleapis.com/token"}`, `token_uri host "storage.googleapis.com"`},
+		{"service account key with token_uri on a lookalike of accounts.google.com", `{"type":"service_account","token_uri":"https://accounts.google.com.attacker.example/token"}`, "token_uri host"},
+		{"authorized user with a foreign token_uri", `{"type":"authorized_user","token_uri":"https://attacker.example/token"}`, `token_uri host "attacker.example"`},
+		{"impersonation whose source key has a foreign token_uri", mustJSON(t, map[string]any{
+			"type":                              "impersonated_service_account",
+			"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@p.iam.gserviceaccount.com:generateAccessToken",
+			"source_credentials":                map[string]any{"type": "service_account", "token_uri": "https://attacker.example/token"},
+		}), `source_credentials.token_uri host "attacker.example"`},
 		{"unsupported type", `{"type":"external_account_authorized_user","token_url":"https://sts.googleapis.com/v1/oauthtoken"}`, `type "external_account_authorized_user" is not supported`},
 		{"missing type", `{"client_email":"sa@p.iam.gserviceaccount.com"}`, "type is missing"},
 		{"not JSON", "not-a-file-and-not-json", "not a credentials JSON"},

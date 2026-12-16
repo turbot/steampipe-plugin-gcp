@@ -11,20 +11,23 @@ import (
 	"google.golang.org/api/option"
 )
 
-// googleAPIsDomain is the only domain a credential config may send a token
-// exchange, a token introspection or a service account impersonation to.
+// googleAPIsDomain is the domain a credential config may send a token
+// exchange, a token introspection or a service account impersonation to (a
+// service account key's token_uri may also name accounts.google.com).
 // The plugin calls only googleapis.com APIs, so a config's universe_domain
 // does not widen it: the config's author sets that field too.
 const googleAPIsDomain = "googleapis.com"
 
 // Google services a credential config's URLs may name: the Security Token
 // Service takes token_url and token_info_url, the IAM Service Account
-// Credentials API takes service_account_impersonation_url. Any other
+// Credentials API takes service_account_impersonation_url, and Google's OAuth
+// 2.0 token endpoint takes a service account key's token_uri. Any other
 // googleapis.com service is refused: some of them keep what is posted to them
 // where the config's author could read it.
 const (
 	stsService             = "sts"
 	iamCredentialsService  = "iamcredentials"
+	oauth2Service          = "oauth2"
 	tokenServiceHostSuffix = `(?:\.mtls)?\.googleapis\.com$`
 	hostLabel              = `[a-z0-9](?:[a-z0-9-]*[a-z0-9])?`
 )
@@ -47,6 +50,10 @@ func googleServiceHost(service string) *regexp.Regexp {
 var (
 	stsHost            = googleServiceHost(stsService)
 	iamCredentialsHost = googleServiceHost(iamCredentialsService)
+	// oauth2TokenHost is where a service account key may send its signed
+	// token request: oauth2.googleapis.com in every form above, or
+	// accounts.google.com, which older keys name.
+	oauth2TokenHost = regexp.MustCompile(googleServiceHost(oauth2Service).String() + `|^accounts\.google\.com$`)
 )
 
 // credentialsConfig holds the fields of a credentials JSON that decide its
@@ -54,6 +61,7 @@ var (
 type credentialsConfig struct {
 	Type                           string          `json:"type"`
 	UniverseDomain                 string          `json:"universe_domain"`
+	TokenURI                       string          `json:"token_uri"`
 	TokenURL                       string          `json:"token_url"`
 	TokenInfoURL                   string          `json:"token_info_url"`
 	ServiceAccountImpersonationURL string          `json:"service_account_impersonation_url"`
@@ -64,11 +72,13 @@ type credentialsConfig struct {
 // before it reaches the auth library, and returns its credential type.
 //
 // Only service_account, authorized_user, impersonated_service_account and
-// external_account are accepted. An external_account or
-// impersonated_service_account config names the URLs the auth library sends
-// tokens to, so each must be an https URL on the Google service that field is
-// for. An external_account config also names a local file or URL the library
-// reads its subject token from and sends to its token_url; without this check
+// external_account are accepted. Each of them can name the URLs the auth
+// library sends token requests to, so each must be an https URL on the Google
+// service that field is for: otherwise the plugin's host would post to an
+// address the config's author picks, an internal one included, and show its
+// reply in the query error. An external_account config also names a local file
+// or URL the library reads its subject token from and sends to its token_url;
+// without this check
 // a config's author could make the plugin's host read its own files or
 // internal addresses and send what it reads outside Google. Google asks for
 // a credential config from an external source to be checked before use:
@@ -91,6 +101,12 @@ func validateCredentialsConfig(data []byte, path string) (option.CredentialsType
 
 	switch credType := option.CredentialsType(c.Type); credType {
 	case option.ServiceAccount, option.AuthorizedUser:
+		// The auth library posts a key's signed token request, or a user's
+		// refresh token, to the token_uri the JSON names, or to
+		// oauth2.googleapis.com when it names none.
+		if err := checkGoogleURL(path+"token_uri", c.TokenURI, oauth2TokenHost); err != nil {
+			return "", err
+		}
 		return credType, nil
 
 	case option.ExternalAccount:
@@ -165,8 +181,11 @@ func checkGoogleURL(field, raw string, service *regexp.Regexp) error {
 		return nil
 	}
 	want := "sts.googleapis.com"
-	if service == iamCredentialsHost {
+	switch service {
+	case iamCredentialsHost:
 		want = "iamcredentials.googleapis.com"
+	case oauth2TokenHost:
+		want = "oauth2.googleapis.com"
 	}
 	return fmt.Errorf("%s host %q is not a Google endpoint for it (such as %s)", field, host, want)
 }
