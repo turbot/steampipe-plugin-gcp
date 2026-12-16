@@ -1,0 +1,155 @@
+# Threat model
+
+This file names what the Steampipe GCP plugin protects, who can reach it from outside, where
+trust changes hands and what holds each boundary. It is written for reviewers and auditors: a
+change that touches a boundary below should be read against its control, and a change that
+weakens a control should say so.
+
+The plugin is a read-only query layer. It runs inside the user's Steampipe process, reads
+Google Cloud APIs with the credentials the user gives it and returns rows. It has no server
+and takes no input from the network except Google's API responses.
+
+## Assets
+
+| Asset | Where it lives | Why it matters |
+|---|---|---|
+| GCP credentials | The connection config's `credentials` (a file path or inline JSON), the file named by `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud application default credentials file | A service account key or user credential grants whatever access its owner has in GCP. |
+| Impersonation tokens | The connection config's `impersonate_access_token` (a short-lived OAuth 2.0 token) and the tokens minted for `impersonate_service_account` | A bearer token is usable by anyone who holds it until it expires. |
+| Cloud data read by queries | Rows returned from Google APIs | The plugin only reads, but what it reads can be sensitive (IAM policies, secrets metadata, KMS key metadata). |
+| The published plugin | The OCI image published to the registry (GHCR) and the Steampipe Anywhere release files on the GitHub Release | Users install and run it with their credentials in reach. A tampered build runs with those credentials. |
+| The release path | Tags `v*`, the release App's key and the Slack webhook held as repo secrets | Whoever can push a tag, or change code a tag runs, can publish a build. |
+
+## Actors
+
+| Actor | Trust |
+|---|---|
+| The connection config's author (the person who edits `~/.steampipe/config/gcp.spc`, or the service that writes it) | Trusted. They choose the credentials, the project, the impersonation target and the error-ignore patterns. The plugin does not defend against them, only against mistakes in what they supply. |
+| The query author (anyone who can run SQL against the connection) | Partly trusted. They choose which tables and which quals run, and so which GCP calls are made, but they do not set credentials or config. They can see every row the connection's credentials can read. |
+| Google APIs | Trusted for authenticity (TLS to Google's endpoints through the official client libraries), untrusted for content: response text and error messages are data. |
+| The local machine's environment (`PATH`, `GCP_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud config) | Trusted as the user's own. It is read, never written. |
+| Release maintainers and the maintainers of the shared workflows | Trusted to publish. Their access is the root of trust for the published plugin. |
+| A contributor opening a pull request | Untrusted. Their code is built and tested in CI, which must not give them secrets or write access. |
+
+## Boundaries and controls
+
+### 1. Connection config to credential loading
+
+`gcp/utils.go` `setSessionConfig` turns the connection config into Google client options.
+
+- `credentials` goes through `pathOrContents`. A value that is an existing file (after `~`
+  expansion) is read; a value that starts with `/` or `\` but is no file is an error; anything
+  else is taken as inline JSON. The contents are passed to `option.WithCredentialsJSON` and are
+  not logged by the plugin.
+- Control: the config author is trusted, so the control is that credentials are read only from
+  the places the config and the standard Google environment name, and never from a query or a
+  response. A query author cannot set or read `credentials`.
+- Residual risk: the file named by `credentials` is read with the plugin's own file rights, so
+  a config author can point it at any readable file. Only the config author can do this.
+  `setSessionConfig` panics on a bad path or a failed impersonation setup instead of returning
+  an error; the Steampipe SDK recovers a panic in a hydrate call, so the query fails. The panic message names the path or the
+  Google error, not the credential contents.
+
+### 2. Impersonation
+
+- `impersonate_access_token` is served by `gcp/token_source.go`
+  (`connectionConfigTokenSource`). It re-reads the token from the connection config on every
+  `Token()` call through the SDK's locked accessor, so a rotated token is picked up and a
+  stale one is not kept. The token is returned with a 60 second expiry so the Google transport
+  re-asks often. A missing or wrongly typed config is an error, not an empty token, and a
+  panic inside `Token()` is turned into an error.
+- `impersonate_service_account` uses `impersonate.CredentialsTokenSource` with the
+  `cloud-platform` scope on the ambient credentials. Google's IAM decides whether the caller
+  may impersonate the target; the plugin does not widen that.
+- Control: the token never leaves the process except in the `Authorization` header of requests
+  to Google's API endpoints, built by the official client libraries. Neither the token source
+  nor its errors include the token value.
+
+### 3. The gcloud CLI call for the default project
+
+`gcp/utils.go` `activeProject` picks the project from, in order, the connection config's
+`project`, `CLOUDSDK_CORE_PROJECT`, `GCP_PROJECT`, and last `getProjectFromCLI`, which runs
+`gcloud config get-value project --format object`.
+
+- The command and its arguments are fixed. No query value, config value or API response is
+  placed in the argument list, and no shell is used on Linux and macOS, so there is no command
+  injection surface.
+- On Windows the plugin runs `cmd.exe /c gcloud` from `%windir%\system32` with `PATH` set to
+  the default Cloud SDK install locations, so that a `PATH` entry the caller controls is not
+  used to find the CLI.
+- On Linux and macOS `gcloud` is found through `PATH`. Control: `PATH` belongs to the user who
+  runs Steampipe. The process runs with that user's rights and nothing more. This is the
+  residual risk: anyone who can change that user's `PATH` already runs code as that user.
+- The CLI's stderr is returned in the error message. It is the user's own CLI output and holds
+  no credential the plugin passed in.
+
+### 4. Google API clients
+
+`gcp/service.go` builds one client per service (`*Service` functions) from the options above,
+and caches it in the connection cache.
+
+- Every client is built from the same `setSessionConfig` options, so the credential, the
+  impersonation and the quota project (`quota_project` or `GOOGLE_CLOUD_QUOTA_PROJECT`) apply
+  uniformly. A new service function should call it and should not build its own credentials.
+- All traffic goes to Google's API endpoints over TLS through the official client libraries.
+  The plugin sets no custom transport and no `InsecureSkipVerify`; its one custom endpoint is a regional `*-aiplatform.googleapis.com` host.
+- The plugin only calls read methods (list, get, search). It writes nothing to GCP, so a
+  query cannot change cloud state. A change that adds a call that mutates state would break
+  this and needs its own review.
+- Response content is untrusted: it is mapped into columns and never executed or used to
+  build a command.
+- `ignore_error_codes` and `ignore_error_messages` (`gcp/ignore_error_predicate.go`) are set
+  by the config author. They hide errors, not data, and an invalid pattern stops the query with
+  a message naming the setting.
+
+### 5. Release and publish workflows
+
+Tags `v*` publish the plugin. The path is:
+
+- `.github/workflows/shipyard-release.yml` and `shipyard-pr.yml` call the shared
+  `turbot/shipyard-workflows` workflows at `@v0`. `shipyard-release.yml` runs on pushes to
+  `main`, on tags and on pull requests, and passes the release App key and the org tokens by
+  name. Control: its job only runs for pushes and dispatches from a non-bot actor or one of the
+  listed bot IDs, and it holds `permissions: {}` at the top with each job's rights set
+  explicitly. The shared workflow is pinned to the `v0` tag.
+- `.github/workflows/registry-publish.yml` publishes the OCI image to GHCR. It is pinned to a
+  commit of `turbot/steampipe-workflows`, not `@main`, so a later change there cannot reach the
+  publish. It passes no secret: it uses the job's own `GITHUB_TOKEN` with `packages: write`.
+- `.github/workflows/steampipe-anywhere.yml` builds the Anywhere components and adds them to
+  the GitHub Release. It calls `turbot/steampipe-workflows` at `@main` and holds
+  `contents: write`, because the org's ARM64 runners only run it at `main`. A change merged to
+  that `main` therefore reaches this repo's release without a change here. The control is that
+  repository's own review rule (a code owner's review and signed commits). This is the weakest
+  link in the release path, and a reviewer of a change here should treat the `@main` call as
+  trusted code from another repo.
+- `.github/workflows/test-pr.yml` runs build, tests and lint on pull requests with
+  `contents: read` only, and checks out with `persist-credentials: false`. `test-candidate.yml`
+  does the same for a release candidate. Third-party actions are pinned to commit SHAs.
+- Control on the tag itself: `.github/shipyard.yml` has the central release App make the tag
+  and a draft GitHub Release. A hand-pushed `v*` tag runs the same publish workflows, so tag
+  rights on the repo are release rights and should stay limited to maintainers.
+- A pull request from a fork cannot reach the release secrets: `test-pr.yml` is a plain
+  `pull_request` workflow with read rights. `shipyard-pr.yml` runs on `pull_request_target`,
+  which does have secrets and write rights on the base, so that shared workflow must never
+  check out or run the pull request's code. Reviewers of a change to it should check that.
+
+## Out of scope
+
+- A malicious or compromised config author, user machine or Steampipe process: they already
+  hold the credentials.
+- Which GCP resources a credential may read. That is set in Google IAM, and the plugin's job is
+  only to use the credential it is given and nothing more. Use the least privileged read-only
+  role.
+- The Steampipe SDK, the Steampipe CLI and the Google client libraries, beyond keeping their
+  versions current (`go.mod`).
+- The integration tests in `gcp-test/`. They create real resources with Terraform and run only
+  by hand, with the maintainer's own credentials.
+
+## Keeping this file true
+
+Update it in the same change when a change:
+
+- adds a way to supply credentials or a new config argument that holds a secret;
+- runs a program, opens a file or makes a request outside the Google API clients;
+- adds an API call that changes cloud state;
+- adds or changes a workflow that runs on a tag, holds a secret or calls a shared workflow, or
+  moves a pinned reference to `@main`.
