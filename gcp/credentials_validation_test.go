@@ -257,7 +257,7 @@ func TestSetSessionConfig_ForeignTokenURIIsNotRequested(t *testing.T) {
 				queryErr = listBuckets(t, opts, api)
 			}
 			if queryErr != nil && strings.Contains(queryErr.Error(), internalReply) {
-				t.Errorf("the query error shows the reply of the config's token_uri: %v", queryErr)
+				t.Errorf("the query error shows the reply of the config's %s: %v", tc.field, queryErr)
 			}
 			if err == nil {
 				t.Fatalf("setSessionConfig accepted credentials whose %s is not a Google token endpoint", tc.field)
