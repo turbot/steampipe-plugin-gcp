@@ -54,11 +54,7 @@ and takes no input from the network except Google's API responses.
 - Control: the config author is trusted, so the control is that credentials are read only from
   the places the config and the standard Google environment name, and never from a query or a
   response, and that a `credentials` JSON in the connection config cannot point token requests
-  outside Google. The check covers only that setting: the file named by
-  `GOOGLE_APPLICATION_CREDENTIALS` and the gcloud application default credentials, which the
-  Google library loads when `credentials` is not set (and which `impersonate_service_account`
-  starts from), are the user's own files and are not checked by the plugin. A query author
-  cannot set or read `credentials`.
+  outside Google. A query author cannot set or read `credentials`.
 - `setSessionConfig` returns an error, not a panic, on a bad path, a failed credentials check
   or a failed impersonation setup. Every `*Service` function, and the tag binding table,
   returns that error, so the query fails with a message naming the setting.
@@ -89,11 +85,7 @@ and takes no input from the network except Google's API responses.
   injection surface.
 - On Windows the plugin runs `cmd.exe /c gcloud` from `%windir%\system32` with `PATH` set to
   the default Cloud SDK `cloud_env.bat` locations, so that a `PATH` entry the caller controls is
-  not used to find the CLI. `cmd.exe` also searches the working directory first, so the
-  process's working directory should not be writable by others.
-- On Linux and macOS `gcloud` is found through `PATH`. Control: `PATH` belongs to the user who
-  runs Steampipe. The process runs with that user's rights and nothing more. This is the
-  residual risk: anyone who can change that user's `PATH` already runs code as that user.
+  not used to find the CLI.
 - The CLI's stderr is returned in the error message. It is the user's own CLI output and holds
   no credential the plugin passed in.
 
@@ -113,39 +105,28 @@ and caches it in the connection cache.
 - Response content is untrusted: it is mapped into columns and never executed or used to
   build a command.
 - `ignore_error_codes` and `ignore_error_messages` (`gcp/ignore_error_predicate.go`) are set
-  by the config author. They hide errors, not data. A message pattern that is not a valid regular expression panics
-  with a message naming the setting once a query hits an error, and the query fails.
+  by the config author. They hide errors, not data.
 
 ### 5. Release and publish workflows
 
 Tags `v*` publish the plugin. The path is:
 
 - `.github/workflows/shipyard-release.yml` and `shipyard-pr.yml` call the shared
-  `turbot/shipyard-workflows` workflows at `@v0`. `v0` is a floating tag that moves with each
-  release of that repo, so a release there reaches this repo's release job without a change
-  here. This is the widest exposure in the release path: that job (`router.yml`) is passed the
-  release App key and the org tokens and holds `contents`, `packages` and `id-token` write.
-  Controls: the shared repo's own review rules, `permissions: {}` at the top of the file with
-  each job's rights set explicitly, and, for pushes and manual dispatches, an `if:` that admits
-  only a non-bot actor or one of the listed release bot IDs. That `if:` does not cover
-  `pull_request` and `pull_request_review` events, which reach the job without an actor check;
-  GitHub withholds secrets from a pull request opened from a fork, so those reach it only from
-  branches in this repo.
+  `turbot/shipyard-workflows` workflows at `@v0`. Controls: `permissions: {}` at the top of the
+  file with each job's rights set explicitly; for pushes and manual dispatches, an `if:` that
+  admits only a person or one of the listed release bot IDs; and a pull request from a fork gets
+  no secret.
 - `.github/workflows/registry-publish.yml` publishes the OCI image to GHCR. It is pinned to a
   commit of `turbot/steampipe-workflows`, not `@main`, so a later change there cannot reach the
   publish. It passes no secret: it uses the job's own `GITHUB_TOKEN` with `packages: write`.
 - `.github/workflows/steampipe-anywhere.yml` builds the Anywhere components and adds them to
   the GitHub Release. It calls `turbot/steampipe-workflows` at `@main` and holds
-  `contents: write`, because the org's ARM64 runners only run it at `main`. A change merged to
-  that `main` therefore reaches this repo's release without a change here. The control is that
-  repository's own review rule (a code owner's review and signed commits). A reviewer of a change here
-  should treat the `@main` call, like `@v0` above, as trusted code from another repo.
+  `contents: write`. The control is that repository's own review rule (a code owner's review and
+  signed commits).
 - `.github/workflows/test-pr.yml` runs build, tests and lint on pull requests with
   `contents: read` only, and checks out with `persist-credentials: false`. `test-candidate.yml`
   does the same for a release candidate. Third-party actions are pinned to commit SHAs.
-- Control on the tag itself: `.github/shipyard.yml` has the central release App make the tag
-  and a draft GitHub Release. A hand-pushed `v*` tag runs the same publish workflows, so tag
-  rights on the repo are release rights and should stay limited to maintainers.
+- A tag ruleset lets only the release App create, move or delete a tag.
 - `shipyard-pr.yml` runs on `pull_request_target` and `issue_comment`, so it runs in the base
   repo's context. It passes no secrets, and its token has `contents: read` with write on pull
   requests, issues, statuses, actions and `id-token`. The shared workflow it calls must never
