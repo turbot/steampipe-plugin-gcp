@@ -28,7 +28,7 @@ and takes no input from the network except Google's API responses.
 | Google APIs | Trusted for authenticity (TLS to Google's endpoints through the official client libraries), untrusted for content: response text and error messages are data. |
 | The local machine's environment (`PATH`, `GCP_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud config) | Trusted as the user's own. It is read, never written. |
 | Release maintainers and the maintainers of the shared workflows | Trusted to publish. Their access is the root of trust for the published plugin. |
-| A contributor opening a pull request | Untrusted. Their code is built and tested in CI, which must not give them secrets or write access. |
+| A contributor opening a pull request | Untrusted. Their code is built and tested in CI with `contents: read` and no secrets. |
 
 ## Boundaries and controls
 
@@ -96,7 +96,7 @@ and caches it in the connection cache.
 
 - Every client is built from the same `setSessionConfig` options, so the credential, the
   impersonation and the quota project (`quota_project` or `GOOGLE_CLOUD_QUOTA_PROJECT`) apply
-  uniformly. A new service function should call it and should not build its own credentials.
+  uniformly.
 - All traffic goes to Google's API endpoints over TLS through the official client libraries.
   The plugin sets no custom transport and no `InsecureSkipVerify`; its one custom endpoint is a regional `*-aiplatform.googleapis.com` host.
 - The plugin only calls read methods (list, get, search). It writes nothing to GCP, so a
@@ -113,9 +113,9 @@ Tags `v*` publish the plugin. The path is:
 
 - `.github/workflows/shipyard-release.yml` and `shipyard-pr.yml` call the shared
   `turbot/shipyard-workflows` workflows at `@v0`. Controls: `permissions: {}` at the top of the
-  file with each job's rights set explicitly; for pushes and manual dispatches, an `if:` that
-  admits only a person or one of the listed release bot IDs; and a pull request from a fork gets
-  no secret.
+  file with each job's rights set explicitly; in `shipyard-release.yml`, for pushes and manual
+  dispatches, an `if:` that admits only a person or one of the listed release bot IDs; and a
+  pull request from a fork gets no secret.
 - `.github/workflows/registry-publish.yml` publishes the OCI image to GHCR. It is pinned to a
   commit of `turbot/steampipe-workflows`, not `@main`, so a later change there cannot reach the
   publish. It passes no secret: it uses the job's own `GITHUB_TOKEN` with `packages: write`.
@@ -129,8 +129,7 @@ Tags `v*` publish the plugin. The path is:
 - A tag ruleset lets only the release App create, move or delete a tag.
 - `shipyard-pr.yml` runs on `pull_request_target` and `issue_comment`, so it runs in the base
   repo's context. It passes no secrets, and its token has `contents: read` with write on pull
-  requests, issues, statuses, actions and `id-token`. The shared workflow it calls must never
-  check out or run the pull request's code. Reviewers of a change to it should check that.
+  requests, issues, statuses, actions and `id-token`.
 
 ## Out of scope
 
