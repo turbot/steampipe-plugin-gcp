@@ -1152,7 +1152,10 @@ func NetworkServicesService(ctx context.Context, d *plugin.QueryData) (*networks
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := networkservices.NewService(ctx, opts...)

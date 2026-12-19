@@ -281,16 +281,21 @@ func listComputeNetworkEndpointGroups(ctx context.Context, d *plugin.QueryData, 
 		wg.Add(1)
 		go func(region string) {
 			defer wg.Done()
+			// apply rate limiting before the first call, since all regions start at once
+			d.WaitForListRateLimit(ctx)
+
 			regionResp := service.RegionNetworkEndpointGroups.List(project, region).Filter(filterString).MaxResults(*pageSize)
 			if err := regionResp.Pages(ctx, func(page *compute.NetworkEndpointGroupList) error {
-				// apply rate limiting
-				d.WaitForListRateLimit(ctx)
-
 				mu.Lock()
-				defer mu.Unlock()
 				stream(page.Items)
 				if done {
 					page.NextPageToken = ""
+				}
+				mu.Unlock()
+
+				// apply rate limiting before the next page
+				if page.NextPageToken != "" {
+					d.WaitForListRateLimit(ctx)
 				}
 				return nil
 			}); err != nil {
