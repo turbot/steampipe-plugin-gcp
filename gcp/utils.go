@@ -182,18 +182,25 @@ func base64DecodedData(_ context.Context, d *transform.TransformData) (interface
 	return data, nil
 }
 
-// Set project values from config and return client options
-func setSessionConfig(ctx context.Context, connection *plugin.Connection) []option.ClientOption {
+// Set project values from config and return client options.
+// A credentials value that cannot be read, or an impersonation that cannot
+// be set up, is returned as an error rather than a panic.
+func setSessionConfig(ctx context.Context, connection *plugin.Connection) ([]option.ClientOption, error) {
 	gcpConfig := GetConfig(connection)
 	opts := []option.ClientOption{}
 
 	if gcpConfig.Credentials != nil {
 		contents, err := pathOrContents(*gcpConfig.Credentials)
 		if err != nil {
-			panic(err)
+			return nil, fmt.Errorf("credentials: %w", err)
 		}
-		// The replacement, WithAuthCredentialsJSON, takes one fixed credential type and would stop accepting the others users configure today.
-		opts = append(opts, option.WithCredentialsJSON([]byte(contents))) //nolint:staticcheck // see above
+		// Check the credential type, and where it sends tokens, before the
+		// auth library uses it (see validateCredentialsJSON).
+		credType, err := validateCredentialsJSON([]byte(contents))
+		if err != nil {
+			return nil, fmt.Errorf("credentials: %w", err)
+		}
+		opts = append(opts, option.WithAuthCredentialsJSON(credType, []byte(contents)))
 	}
 	if gcpConfig.ImpersonateAccessToken != nil {
 		// Use a dynamic TokenSource that re-reads connection.GetConfig() on
@@ -211,7 +218,7 @@ func setSessionConfig(ctx context.Context, connection *plugin.Connection) []opti
 			Scopes:          []string{"https://www.googleapis.com/auth/cloud-platform"},
 		})
 		if err != nil {
-			panic(err)
+			return nil, fmt.Errorf("impersonate_service_account: %w", err)
 		}
 
 		opts = append(opts, option.WithTokenSource(ts))
@@ -229,7 +236,7 @@ func setSessionConfig(ctx context.Context, connection *plugin.Connection) []opti
 		opts = append(opts, option.WithQuotaProject(quotaProject))
 	}
 
-	return opts
+	return opts, nil
 }
 
 // Returns the content of given file, or the inline JSON credential as it is

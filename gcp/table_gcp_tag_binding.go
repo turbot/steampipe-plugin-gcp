@@ -81,7 +81,11 @@ func listGcpTagBindings(ctx context.Context, d *plugin.QueryData, _ *plugin.Hydr
 	}
 
 	// Create Service Connection, configured like every other service from the connection config
-	client, err := resourcemanager.NewTagBindingsClient(ctx, setSessionConfig(ctx, d.Connection)...)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
+	client, err := resourcemanager.NewTagBindingsClient(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}
