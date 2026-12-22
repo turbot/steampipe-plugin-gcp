@@ -57,7 +57,10 @@ func AccessApprovalService(ctx context.Context, d *plugin.QueryData) (*accessapp
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := accessapproval.NewService(ctx, opts...)
@@ -95,7 +98,10 @@ func AIService(ctx context.Context, d *plugin.QueryData, clientType string) (*AI
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 	opts = append(opts, option.WithEndpoint(matrixLocation+"-aiplatform.googleapis.com:443"))
 
 	clients := &AIplatfromServiceClients{}
@@ -160,7 +166,10 @@ func AlloyDBService(ctx context.Context, d *plugin.QueryData) (*alloydb.Service,
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := alloydb.NewService(ctx, opts...)
@@ -182,7 +191,10 @@ func APIKeysService(ctx context.Context, d *plugin.QueryData) (*apikeys.Service,
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := apikeys.NewService(ctx, opts...)
@@ -205,7 +217,10 @@ func AppEngineService(ctx context.Context, d *plugin.QueryData) (*appengine.APIS
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := appengine.NewService(ctx, opts...)
@@ -228,7 +243,10 @@ func BillingBudgetsService(ctx context.Context, d *plugin.QueryData) (*billingbu
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := billingbudgets.NewService(ctx, opts...)
@@ -251,7 +269,10 @@ func BillingService(ctx context.Context, d *plugin.QueryData) (*cloudbilling.API
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudbilling.NewService(ctx, opts...)
@@ -274,7 +295,10 @@ func BigQueryService(ctx context.Context, d *plugin.QueryData) (*bigquery.Servic
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := bigquery.NewService(ctx, opts...)
@@ -297,7 +321,10 @@ func ArtifactRegistryService(ctx context.Context, d *plugin.QueryData) (*artifac
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := artifactregistry.NewService(ctx, opts...)
@@ -320,7 +347,10 @@ func BigtableAdminService(ctx context.Context, d *plugin.QueryData) (*bigtablead
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := bigtableadmin.NewService(ctx, opts...)
@@ -343,7 +373,10 @@ func CloudResourceManagerService(ctx context.Context, d *plugin.QueryData) (*clo
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudresourcemanager.NewService(ctx, opts...)
@@ -366,7 +399,10 @@ func CloudRunService(ctx context.Context, d *plugin.QueryData) (*run.Service, er
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := run.NewService(ctx, opts...)
@@ -389,7 +425,10 @@ func CloudRunServiceV1(ctx context.Context, d *plugin.QueryData) (*run1.APIServi
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := run1.NewService(ctx, opts...)
@@ -412,7 +451,10 @@ func DataplexService(ctx context.Context, d *plugin.QueryData) (*dataplex.Servic
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := dataplex.NewService(ctx, opts...)
@@ -435,7 +477,10 @@ func EssentialContactService(ctx context.Context, d *plugin.QueryData) (*essenti
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := essentialcontacts.NewService(ctx, opts...)
@@ -458,7 +503,10 @@ func CloudSQLAdminService(ctx context.Context, d *plugin.QueryData) (*sqladmin.S
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := sqladmin.NewService(ctx, opts...)
@@ -481,7 +529,10 @@ func ComputeBetaService(ctx context.Context, d *plugin.QueryData) (*computeBeta.
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := computeBeta.NewService(ctx, opts...)
@@ -504,7 +555,10 @@ func ComputeService(ctx context.Context, d *plugin.QueryData) (*compute.Service,
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := compute.NewService(ctx, opts...)
@@ -527,7 +581,10 @@ func ComposerService(ctx context.Context, d *plugin.QueryData) (*composer.Servic
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := composer.NewService(ctx, opts...)
@@ -550,7 +607,10 @@ func DataprocService(ctx context.Context, d *plugin.QueryData) (*dataproc.Servic
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := dataproc.NewService(ctx, opts...)
@@ -573,7 +633,10 @@ func DataprocMetastoreService(ctx context.Context, d *plugin.QueryData) (*metast
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := metastore.NewService(ctx, opts...)
@@ -596,7 +659,10 @@ func ContainerService(ctx context.Context, d *plugin.QueryData) (*container.Serv
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := container.NewService(ctx, opts...)
@@ -619,7 +685,10 @@ func CloudFunctionsService(ctx context.Context, d *plugin.QueryData) (*cloudfunc
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudfunctions.NewService(ctx, opts...)
@@ -642,7 +711,10 @@ func CloudIdentityService(ctx context.Context, d *plugin.QueryData) (*cloudident
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudidentity.NewService(ctx, opts...)
@@ -665,7 +737,10 @@ func CloudAssetService(ctx context.Context, d *plugin.QueryData) (*cloudasset.Se
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudasset.NewService(ctx, opts...)
@@ -688,7 +763,10 @@ func DnsService(ctx context.Context, d *plugin.QueryData) (*dns.Service, error) 
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := dns.NewService(ctx, opts...)
@@ -711,7 +789,10 @@ func FirestoreDatabaseService(ctx context.Context, d *plugin.QueryData) (*firest
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := firestore.NewService(ctx, opts...)
@@ -734,7 +815,10 @@ func IAMService(ctx context.Context, d *plugin.QueryData) (*iam.Service, error) 
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := iam.NewService(ctx, opts...)
@@ -757,7 +841,10 @@ func LoggingService(ctx context.Context, d *plugin.QueryData) (*logging.Service,
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := logging.NewService(ctx, opts...)
@@ -780,7 +867,10 @@ func MonitoringService(ctx context.Context, d *plugin.QueryData) (*monitoring.Se
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := monitoring.NewService(ctx, opts...)
@@ -803,7 +893,10 @@ func PubsubService(ctx context.Context, d *plugin.QueryData) (*pubsub.Service, e
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := pubsub.NewService(ctx, opts...)
@@ -826,7 +919,10 @@ func ServiceUsageService(ctx context.Context, d *plugin.QueryData) (*serviceusag
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := serviceusage.NewService(ctx, opts...)
@@ -849,7 +945,10 @@ func StorageService(ctx context.Context, d *plugin.QueryData) (*storage.Service,
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := storage.NewService(ctx, opts...)
@@ -872,7 +971,10 @@ func KMSService(ctx context.Context, d *plugin.QueryData) (*cloudkms.Service, er
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := cloudkms.NewService(ctx, opts...)
@@ -895,7 +997,10 @@ func RedisService(ctx context.Context, d *plugin.QueryData) (*redis.CloudRedisCl
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := redis.NewCloudRedisClient(ctx, opts...)
@@ -918,7 +1023,10 @@ func RedisClusterService(ctx context.Context, d *plugin.QueryData) (*rediscluste
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := rediscluster.NewCloudRedisClusterClient(ctx, opts...)
@@ -940,7 +1048,10 @@ func SecretManagerService(ctx context.Context, d *plugin.QueryData) (*secretmana
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := secretmanager.NewService(ctx, opts...)
@@ -962,7 +1073,10 @@ func VPCAccessService(ctx context.Context, d *plugin.QueryData) (*vpcaccess.Serv
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := vpcaccess.NewService(ctx, opts...)
@@ -985,7 +1099,10 @@ func TPUService(ctx context.Context, d *plugin.QueryData) (*tpu.Service, error) 
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := tpu.NewService(ctx, opts...)
@@ -1008,7 +1125,10 @@ func WorkstationsService(ctx context.Context, d *plugin.QueryData) (*workstation
 	}
 
 	// To get config arguments from plugin config file
-	opts := setSessionConfig(ctx, d.Connection)
+	opts, err := setSessionConfig(ctx, d.Connection)
+	if err != nil {
+		return nil, err
+	}
 
 	// so it was not in cache - create service
 	svc, err := workstations.NewService(ctx, opts...)
