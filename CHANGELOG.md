@@ -1,3 +1,9 @@
+## [1.16.0] - 2026-12-22
+
+### Security
+
+- The `credentials` argument accepts only service account, user, impersonated, workload identity and workforce login (`external_account_authorized_user`) credentials whose token endpoints are Google's; a bad value returns an error, not a panic. (#875)
+
 ## [1.15.1] - 2026-12-15
 
 This release changes only internal code, with nothing a user sees.
