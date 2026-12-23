@@ -93,6 +93,11 @@ func tableGcpComputeSslPolicy(ctx context.Context) *plugin.Table {
 				Type:        proto.ColumnType_STRING,
 			},
 			{
+				Name:        "post_quantum_key_exchange",
+				Description: "Whether the load balancer negotiates X25519MLKEM768 post-quantum key exchange when clients offer it. Possible values are DEFAULT (disabled until October 2026, enabled afterward), ENABLED (enabled now) and DEFERRED (disabled until October 2027, enabled afterward).",
+				Type:        proto.ColumnType_STRING,
+			},
+			{
 				Name:        "self_link",
 				Description: "The server-defined URL for the resource.",
 				Type:        proto.ColumnType_STRING,

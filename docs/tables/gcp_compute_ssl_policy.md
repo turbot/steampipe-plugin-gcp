@@ -117,3 +117,29 @@ where
   profile = 'CUSTOM'
   and enabled_feature.value in('TLS_RSA_WITH_AES_128_GCM_SHA256', 'TLS_RSA_WITH_AES_256_GCM_SHA384', 'TLS_RSA_WITH_AES_128_CBC_SHA', 'TLS_RSA_WITH_AES_256_CBC_SHA', 'TLS_RSA_WITH_3DES_EDE_CBC_SHA');
 ```
+### List SSL policies that defer post-quantum key exchange
+Find SSL policies that opt their load balancers out of hybrid post-quantum key exchange (X25519MLKEM768). `DEFERRED` keeps it off until October 2027, while `DEFAULT` and `ENABLED` allow it.
+
+```sql+postgres
+select
+  name,
+  location,
+  min_tls_version,
+  post_quantum_key_exchange
+from
+  gcp_compute_ssl_policy
+where
+  post_quantum_key_exchange = 'DEFERRED';
+```
+
+```sql+sqlite
+select
+  name,
+  location,
+  min_tls_version,
+  post_quantum_key_exchange
+from
+  gcp_compute_ssl_policy
+where
+  post_quantum_key_exchange = 'DEFERRED';
+```
